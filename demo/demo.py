@@ -82,6 +82,19 @@ def load(name: str, K: int | None):
     return img.astype(np.float64) / 255.0, None, K
 
 
+def by_brightness(labels: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Display only: renumber clusters from darkest to brightest (mean of y), so that every
+    method's panel uses the same colours. Cluster numbers are arbitrary; metrics are unaffected
+    (they match clusters to the ground truth themselves)."""
+    img = y if y.ndim == 2 else y.mean(axis=-1)
+    ks = np.unique(labels)
+    order = ks[np.argsort([img[labels == k].mean() for k in ks])]
+    out = np.empty_like(labels)
+    for rank, k in enumerate(order):
+        out[labels == k] = rank
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--image", default="sy3")
@@ -158,7 +171,7 @@ def main() -> None:
     import matplotlib.pyplot as plt
 
     panels = [(txt["original"], clean), (f"{txt['noisy']} ({args.noise} {args.level:g} %)", y)]
-    panels += [(names[key][1], r.labels) for key, r in results.items()]
+    panels += [(names[key][1], by_brightness(r.labels, y)) for key, r in results.items()]
     if gt is not None:
         panels.append((txt["gt"], gt))
     fig, axes = plt.subplots(1, len(panels), figsize=(2.3 * len(panels), 2.9))
