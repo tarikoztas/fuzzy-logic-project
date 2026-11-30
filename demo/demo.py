@@ -9,6 +9,7 @@ Examples:
     python demo/demo.py --image bsds:42049 --level 5 --sigma 0.9
     python demo/demo.py --image path/to/photo.png --K 3   # any gray/colour image
     python demo/demo.py --pixel 120 80                    # explain the FIS at (row, col)
+    python demo/demo.py --lang tr                         # method names in Turkish
 Output: results/figures/demo_panel.png (and the window if --show).
 """
 from __future__ import annotations
@@ -31,6 +32,34 @@ from src.fcm.fis_coefficients import FuzzyCoefficients, build_fis, fis_inputs  #
 from src.fcm.fis_sigma import FuzzySigma, noise_estimate  # noqa: E402
 from src.fcm.pipeline import run_asrfcm  # noqa: E402
 from src.fcm.variants import FIS_SIGMA, FIS_SIGMA_A  # noqa: E402
+
+
+# Plain-language names for the six methods: (table name, panel title).
+# Internal keys stay the technical names used in the report (ASRFCM = the paper's method).
+LABELS = {
+    "en": {
+        "FCM": ("Plain FCM (no noise handling)", "plain FCM"),
+        "ASRFCM (paper)": ("Paper's method", "paper's method"),
+        "ASRFCM + FIS (full)": ("Iter. 1: weight rules (full)", "iter. 1: rules (full)"),
+        "ASRFCM + FIS (split)": ("Iter. 1: weight rules (split)", "iter. 1: rules (split)"),
+        "ASRFCM + FIS-sigma": ("Iter. 2: fuzzy σ", "iter. 2: fuzzy σ"),
+        "ASRFCM + FIS-sigma+A": ("Iter. 2: fuzzy σ + limited trust", "iter. 2: fuzzy σ\n+ limited trust"),
+    },
+    "tr": {
+        "FCM": ("Düz FCM (gürültü önlemi yok)", "düz FCM"),
+        "ASRFCM (paper)": ("Makalenin yöntemi", "makalenin yöntemi"),
+        "ASRFCM + FIS (full)": ("İter. 1: ağırlık kuralları (tam)", "iter. 1: kurallar (tam)"),
+        "ASRFCM + FIS (split)": ("İter. 1: ağırlık kuralları (bölünmüş)", "iter. 1: kurallar\n(bölünmüş)"),
+        "ASRFCM + FIS-sigma": ("İter. 2: bulanık σ", "iter. 2: bulanık σ"),
+        "ASRFCM + FIS-sigma+A": ("İter. 2: bulanık σ + sınırlı güven", "iter. 2: bulanık σ\n+ sınırlı güven"),
+    },
+}
+TXT = {
+    "en": dict(method="method", original="original", noisy="noisy", gt="correct answer",
+               acc="ACC = % of pixels labelled correctly; iter = rounds until the method settled"),
+    "tr": dict(method="yöntem", original="orijinal", noisy="gürültülü", gt="doğru cevap",
+               acc="ACC = doğru etiketlenen piksel yüzdesi; iter = yöntemin kaç turda durduğu"),
+}
 
 
 def load(name: str, K: int | None):
@@ -65,7 +94,11 @@ def main() -> None:
     ap.add_argument("--k", type=float, default=15.0, help="noise suppression factor (paper 15)")
     ap.add_argument("--pixel", type=int, nargs=2, default=None, metavar=("ROW", "COL"))
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--lang", default="en", choices=("en", "tr"), help="language of the method names")
     args = ap.parse_args()
+    names, txt = LABELS[args.lang], TXT[args.lang]
+    if hasattr(sys.stdout, "reconfigure"):  # σ and Turkish letters on any Windows console
+        sys.stdout.reconfigure(encoding="utf-8")
 
     clean, gt, K = load(args.image, args.K)
     y = noise.add_noise(clean, args.noise, args.level / 100, args.seed)
@@ -88,13 +121,15 @@ def main() -> None:
         fis=FuzzyCoefficients(mode="full", alpha_scale=0.002, k=args.k), **params).result
     print(f"\n{args.image}, {args.noise} noise {args.level:g} %, K={K}, seed {args.seed} "
           f"(total {time.perf_counter() - t0:.1f} s)\n")
-    print(f"{'method':24s} {'ACC':>7s} {'NMI':>7s} {'Kappa':>7s} {'V_PC':>7s} {'iter':>5s}")
-    for name, r in results.items():
+    print(f"{txt['method']:38s} {'ACC':>7s} {'NMI':>7s} {'Kappa':>7s} {'V_PC':>7s} {'iter':>5s}")
+    for key, r in results.items():
+        name = names[key][0]
         if gt is not None:
             m = evaluate(gt, U=r.U)
-            print(f"{name:24s} {m['ACC']:7.2f} {m['NMI']:7.2f} {m['Kappa']:7.2f} {m['VPC']:7.2f} {r.n_iter:5d}")
+            print(f"{name:38s} {m['ACC']:7.2f} {m['NMI']:7.2f} {m['Kappa']:7.2f} {m['VPC']:7.2f} {r.n_iter:5d}")
         else:
-            print(f"{name:24s} {'-':>7s} {'-':>7s} {'-':>7s} {evaluate(r.labels, U=r.U)['VPC']:7.2f} {r.n_iter:5d}")
+            print(f"{name:38s} {'-':>7s} {'-':>7s} {'-':>7s} {evaluate(r.labels, U=r.U)['VPC']:7.2f} {r.n_iter:5d}")
+    print(f"({txt['acc']})")
 
     n_hat = noise_estimate(y)
     w_sig = fs.fis.firing_strengths({"Noise": np.array([n_hat])})[:, 0]
@@ -122,14 +157,14 @@ def main() -> None:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    panels = [("original", clean), (f"noisy ({args.noise} {args.level:g} %)", y)]
-    panels += [(name, r.labels) for name, r in results.items()]
+    panels = [(txt["original"], clean), (f"{txt['noisy']} ({args.noise} {args.level:g} %)", y)]
+    panels += [(names[key][1], r.labels) for key, r in results.items()]
     if gt is not None:
-        panels.append(("ground truth", gt))
-    fig, axes = plt.subplots(1, len(panels), figsize=(2.3 * len(panels), 2.7))
+        panels.append((txt["gt"], gt))
+    fig, axes = plt.subplots(1, len(panels), figsize=(2.3 * len(panels), 2.9))
     for ax, (title, im) in zip(axes, panels):
         ax.imshow(im, cmap="gray")
-        ax.set_title(title.replace("sigma", "σ"), fontsize=7.5)
+        ax.set_title(title, fontsize=8)
         ax.axis("off")
     fig.tight_layout()
     out = ROOT / "results" / "figures" / "demo_panel.png"
